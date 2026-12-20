@@ -5,9 +5,13 @@ info:
   description: |
     Игровой сервер с аккаунтами игроков (вариант 30, Лабораторная работа №4).
     Учёт записи игрока, персонажи, игровые миры, сессии, начисление опыта,
-    rôles: USER (Игрок), MODERATOR, ADMIN, гость (не авторизован).
+    роли: USER (Игрок), MODERATOR, ADMIN, гость (не авторизован).
     Базовый путь: /api/v1. Формат: JSON, кодировка UTF-8.
+    Развёрнутый сервер: Railway.com — https://variant30-java-production.up.railway.app/api/v1.
+    Локальный адрес: http://localhost:8080.
 servers:
+  - url: https://variant30-java-production.up.railway.app/api/v1
+    description: Развёрнутый сервер (Railway.com)
   - url: http://localhost:8080/api/v1
     description: Локальный сервер разработки
 

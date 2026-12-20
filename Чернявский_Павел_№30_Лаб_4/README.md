@@ -4,14 +4,14 @@ REST-сервис на Java 17 + Spring Boot 3.4.4 с базой данных Po
 
 ## Структура папки
 
-- `pom.xml` — Maven-проект (зависимости: Spring Web, Validation, Data JPA, Actuator, PostgreSQL, jBCrypt).
+- `pom.xml` — Maven-проект (зависимости: Spring Web, Validation, Data JPA, Actuator, Springdoc OpenAPI/Swagger UI, PostgreSQL, jBCrypt).
 - `src/main/java/ru/student/variant30/playverse/` — исходный код приложения (контроллеры, сервисы, сущности, репозитории, DTO, исключения, безопасность).
 - `src/main/resources/schema.sql` — идемпотентная схема БД PostgreSQL (7 таблиц, `CREATE TABLE IF NOT EXISTS`).
 - `src/main/resources/data.sql` — стартовые данные (`ON CONFLICT DO NOTHING`, включая администратора).
 - `src/main/resources/application.properties` — настройки подключения к БД, инициализация SQL, actuator.
-- `Dockerfile` — многоэтапная сборка для Render (multi-stage Docker).
+- `Dockerfile` — многоэтапная сборка для Railway (multi-stage Docker).
 - `.dockerignore` — исключения для сборки образа.
-- `render.yaml` — Blueprint Render (веб-сервис + база PostgreSQL).
+- `render.yaml` — альтернативный конфиг для Render (на Railway не используется).
 - `openapi.yaml` — спецификация всех эндпоинтов, кодов ошибок и схем данных (OpenAPI 3.0).
 - `20 - 14 - Игровой сервер с аккаунтами игроков.docx` — ТЗ лабораторной работы.
 - `ТРПО - Лабораторные работы().docx` — задание лабораторной работы.
@@ -25,7 +25,7 @@ REST-сервис на Java 17 + Spring Boot 3.4.4 с базой данных Po
 - PostgreSQL 18 (через JDBC-драйвер)
 - jBCrypt (хэширование паролей)
 - Maven
-- Docker (многоэтапная сборка), Render Blueprint
+- Docker (многоэтапная сборка), Railway, Springdoc OpenAPI (Swagger UI)
 
 ## База данных
 
@@ -242,17 +242,23 @@ Body:
 
 Логин/пароль зафиксированы в `data.sql` и применяются при каждом старте (идемпотентно через `ON CONFLICT DO NOTHING`).
 
-## Деплой на Render (Docker, free tier)
+## Деплой на Railway (Docker)
 
-Проект готов к деплою на Render через Docker-образ.
+Проект развёрнут на Railway.com: https://variant30-java-production.up.railway.app
+(API: https://variant30-java-production.up.railway.app/api/v1).
+Railway собирает Docker-образ
+(Dockerfile), запускает контейнер и предоставляет публичный URL.
+Платформа задаёт порт в `PORT`, приложение слушает его
+(по умолчанию 8080). Для базы используется PostgreSQL в Railway;
+в переменных окружения сервиса заданы `SPRING_DATASOURCE_URL`
+(JDBC URL), `SPRING_DATASOURCE_USERNAME` и `SPRING_DATASOURCE_PASSWORD`.
 
 ### Переменные окружения
-Render задаёт их автоматически через `render.yaml` (Blueprint):
 
-- `PORT` — порт контейнера (Render задаёт сам).
-- `SPRING_DATASOURCE_URL` — JDBC-URL базы PostgreSQL (из `fromDatabase`).
-- `SPRING_DATASOURCE_USERNAME` — пользователь БД (из `fromDatabase`).
-- `SPRING_DATASOURCE_PASSWORD` — пароль БД (из `fromDatabase`).
+- `PORT` — порт контейнера (Railway задаёт сам).
+- `SPRING_DATASOURCE_URL` — JDBC-URL базы PostgreSQL.
+- `SPRING_DATASOURCE_USERNAME` — пользователь БД.
+- `SPRING_DATASOURCE_PASSWORD` — пароль БД.
 - `SPRING_DATASOURCE_DRIVER_CLASS_NAME` — `org.postgresql.Driver`.
 
 ### Health-check
@@ -266,7 +272,7 @@ GET /actuator/health
 - `management.endpoints.web.exposure.include=health`
 - `management.endpoint.health.show-details=always`
 
-Render пингует `/actuator/health` (см. `healthCheckPath` в `render.yaml`).
+Railway использует `/actuator/health` как health-check.
 
 ### Локальная сборка и запуск через Docker
 ```bash
@@ -281,13 +287,30 @@ docker run -p 8080:8080 \
 
 Приложение стартует на `http://localhost:8080`. Базовый путь API — `/api/v1`.
 
-### render.yaml (Blueprint)
-В корне папки лежит `render.yaml` с описанием:
-- веб-сервиса `playverse` (runtime: docker, plan: free, healthCheckPath: /actuator/health),
-- базы данных `playverse-db` (plan: free),
-- переменных окружения `SPRING_DATASOURCE_URL/USERNAME/PASSWORD` через `fromDatabase`.
+### render.yaml (альтернатива для Render)
 
-Для деплоя подключите репозиторий к Render и примените Blueprint `render.yaml`.
+Файл `render.yaml` содержит конфигурацию для Render (веб-сервис
+`playverse` и база `playverse-db`, health-check `/actuator/health`).
+Для Railway он не используется: развёртывание выполняется через
+Dockerfile и переменные окружения Railway.
+
+## Swagger UI (интерактивная документация)
+
+Добавлен `springdoc-openapi-starter-webmvc-ui` 2.8.14 (совместим с
+Spring Boot 3.4.4; версии 2.8.15+ ломаются на 3.4.4 из-за ошибки в
+Spring Framework). Класс `OpenApiConfig` задаёт заголовок и серверы
+(Railway + localhost).
+
+Открыть в браузере:
+- интерактивная документация: `/swagger-ui/index.html`;
+- спецификация JSON: `/v3/api-docs`;
+- спецификация YAML: `/v3/api-docs.yaml`.
+
+Публичный адрес на Railway:
+https://variant30-java-production.up.railway.app/swagger-ui/index.html
+
+Подробная статическая спецификация — `openapi.yaml`
+(OpenAPI 3.0.3, сервер Railway).
 
 ## Запуск тестов
 
