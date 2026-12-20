@@ -1,0 +1,1580 @@
+openapi: 3.0.3
+info:
+  title: PlayVerse API
+  version: 1.0.0
+  description: |
+    Игровой сервер с аккаунтами игроков (вариант 30, Лабораторная работа №4).
+    Учёт записи игрока, персонажи, игровые миры, сессии, начисление опыта,
+    rôles: USER (Игрок), MODERATOR, ADMIN, гость (не авторизован).
+    Базовый путь: /api/v1. Формат: JSON, кодировка UTF-8.
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Локальный сервер разработки
+
+tags:
+  - name: auth
+    description: Аутентификация и учётная запись (доступно гостю)
+  - name: statuses
+    description: Справочники статусов миров, персонажей, сессий
+  - name: worlds
+    description: Игровые миры (CRUD, смена статуса)
+  - name: characters
+    description: Персонажи (CRUD, блокировка)
+  - name: sessions
+    description: Игровые сессии (начало, завершение, управление)
+  - name: users
+    description: Управление игроками и модераторами
+
+security:
+  - XUserId: []
+
+paths:
+  ###############################################################################
+  # AUTH
+  ###############################################################################
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Регистрация новой учётной записи (роль USER)
+      description: |
+        Гость создаёт учётную запись. Email сохраняется в нижнем регистре.
+        После регистрации требуется подтверждение email, иначе вход невозможен.
+        Запрещено, если уже выполнен вход (заголовок X-User-Id presente).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              email: hero@playverse.example
+              password: Player123!
+              fullName: ShadowHunter
+      responses:
+        '201':
+          description: Учётная запись создана, email не подтверждён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/AlreadyAuthenticated'
+        '409':
+          $ref: '#/components/responses/EmailAlreadyExists'
+
+  /auth/confirm-email:
+    post:
+      tags: [auth]
+      summary: Подтверждение email
+      description: |
+        Гость присылает тот же email, что при регистрации. Сервер ставит email_confirmed = true.
+        Запрещено, если уже выполнен вход.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmEmailRequest'
+            example:
+              email: hero@playverse.example
+      responses:
+        '200':
+          description: Email подтверждён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmEmailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/AlreadyAuthenticated'
+        '404':
+          $ref: '#/components/responses/AccountNotFound'
+        '409':
+          $ref: '#/components/responses/EmailAlreadyConfirmed'
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Авторизация по email и паролю
+      description: |
+        Устанавливает флаг is_logged_in. Требует подтверждённый и не заблокированный email.
+        Запрещено, если уже выполнен вход.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: hero@playverse.example
+              password: Player123!
+      responses:
+        '200':
+          description: Успешный вход
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/InvalidCredentials'
+        '403':
+          $ref: '#/components/responses/EmailNotConfirmedOrBlockedOrAlreadyAuthenticated'
+        '403':
+          description: Учётная запись заблокирована
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+
+  /auth/password-reset:
+    post:
+      tags: [auth]
+      summary: Восстановление (смена) пароля
+      description: |
+        Сменяет пароль, если учётка существует и email подтверждён. Флаг is_logged_in снимается.
+        Запрещено, если уже выполнен вход.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+            example:
+              email: hero@playverse.example
+              newPassword: Player987!
+      responses:
+        '200':
+          description: Пароль заменён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasswordResetResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/EmailNotConfirmedOrBlockedOrAlreadyAuthenticated'
+        '404':
+          $ref: '#/components/responses/AccountNotFound'
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Выход из учётной записи
+      description: Снимает флаг is_logged_in у учётки из заголовка X-User-Id.
+      security:
+        - XUserId: []
+      responses:
+        '200':
+          description: Флаг входа снят
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogoutResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /account:
+    get:
+      tags: [auth]
+      summary: Данные своей учётной записи
+      description: Возвращает профиль текущей авторизованной учётной записи.
+      security:
+        - XUserId: []
+      responses:
+        '200':
+          description: Профиль учётной записи
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  ###############################################################################
+  # STATUSES
+  ###############################################################################
+  /statuses/worlds:
+    get:
+      tags: [statuses]
+      summary: Справочник статусов игровых миров
+      description: Доступно всем, включая гостя. Пустой массив, если статусов нет.
+      security: []
+      responses:
+        '200':
+          description: Массив статусов миров
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StatusItem'
+              example:
+                - code: ACTIVE
+                  title: Работает
+                  sortOrder: 1
+                - code: MAINTENANCE
+                  title: На техобслуживании
+                  sortOrder: 2
+
+  /statuses/characters:
+    get:
+      tags: [statuses]
+      summary: Справочник статусов персонажей
+      description: Доступно Игроку, Модератору, Администратору. Требует X-User-Id.
+      security:
+        - XUserId: []
+      responses:
+        '200':
+          description: Массив статусов персонажей
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StatusItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /statuses/sessions:
+    get:
+      tags: [statuses]
+      summary: Справочник статусов сессий
+      description: Доступно Игроку, Модератору, Администратору. Требует X-User-Id.
+      security:
+        - XUserId: []
+      responses:
+        '200':
+          description: Массив статусов сессий
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StatusItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  ###############################################################################
+  # WORLDS
+  ###############################################################################
+  /worlds:
+    get:
+      tags: [worlds]
+      summary: Список игровых миров
+      description: |
+        Доступно всем. Каждый мир включает вычисляемое поле onlinePlayersCount
+        (число активных сессий в мире). Пустой массив, если миров нет.
+      security: []
+      responses:
+        '200':
+          description: Список миров
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorldDTO'
+
+    post:
+      tags: [worlds]
+      summary: Создание игрового мира
+      description: Доступно только Администратору.
+      security:
+        - XUserId: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWorldRequest'
+            example:
+              name: Aethelgard-EU1
+              region: EU
+              capacity: 1000
+              accessType: FREE
+              expMultiplier: 1.00
+              statusCode: ACTIVE
+      responses:
+        '201':
+          description: Мир создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorldDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /worlds/{id}:
+    get:
+      tags: [worlds]
+      summary: Получить один мир по id
+      description: Доступно всем. Если мира нет — пустой объект.
+      security: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: Идентификатор мира
+      responses:
+        '200':
+          description: Один мир или пустой объект
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/WorldDTO'
+                  - type: object
+
+    patch:
+      tags: [worlds]
+      summary: Редактирование игрового мира
+      description: |
+        Доступно только Администратору. Частичное обновление полей;
+        можно отправлять только необходимые поля.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchWorldRequest'
+      responses:
+        '200':
+          description: Мир обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorldDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+
+  /worlds/{id}/status:
+    patch:
+      tags: [worlds]
+      summary: Изменение статуса игрового мира
+      description: |
+        Доступно Модератору и Администратору.
+        Тело: { "statusCode": "MAINTENANCE" } или "ACTIVE".
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchWorldStatusRequest'
+      responses:
+        '200':
+          description: Статус мира изменён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorldDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+
+  /worlds/{id}:
+    delete:
+      tags: [worlds]
+      summary: Удаление игрового мира
+      description: |
+        Доступно только Администратору.
+        Возвращает 409, если в мире есть персонажи.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Мир удалён
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  ###############################################################################
+  # CHARACTERS
+  ###############################################################################
+  /characters:
+    get:
+      tags: [characters]
+      summary: Список персонажей
+      description: |
+        Игрок видит только своих; Модератор и Администратор — всех.
+        Фильтрация: ?worldId=...&statusCode=... . Пустой массив, если нет.
+      security:
+        - XUserId: []
+      parameters:
+        - in: query
+          name: worldId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: statusCode
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Список персонажей
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CharacterDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [characters]
+      summary: Создание персонажа
+      description: |
+        Доступно Игроку. Тело: nickname, className, worldId.
+        Ошибка, если никнейм занят или учётная запись заблокирована.
+      security:
+        - XUserId: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCharacterRequest'
+            example:
+              worldId: 11111111-1111-4111-8111-111111111101
+              nickname: Arthas
+              className: Паладин
+      responses:
+        '201':
+          description: Персонаж создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CharacterDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrBlocked'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /characters/{id}:
+    get:
+      tags: [characters]
+      summary: Получить одного персонажа
+      description: |
+        Игрок видит только своего; Модератор и Администратор — любого.
+        Если нет — пустой объект.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Один персонаж или пустой объект
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/CharacterDTO'
+                  - type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    patch:
+      tags: [characters]
+      summary: Редактирование и блокировка персонажа
+      description: |
+        Доступно Модератору и Администратору.
+        Поля: nickname, className, statusCode (ACTIVE | BLOCKED).
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchCharacterRequest'
+      responses:
+        '200':
+          description: Персонаж обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CharacterDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+
+    delete:
+      tags: [characters]
+      summary: Удаление персонажа
+      description: |
+        Игрок удаляет только своего; Администратор — любого.
+        Ошибка 409, если у персонажа есть активная сессия.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Персонаж удалён
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  ###############################################################################
+  # SESSIONS
+  ###############################################################################
+  /sessions:
+    post:
+      tags: [sessions]
+      summary: Начало игровой сессии
+      description: |
+        Доступно Игроку. Проверяет активность аккаунта и персонажа,
+        статус мира (ACTIVE), свободные слоты (onlinePlayersCount < capacity)
+        и отсутствие у игрока другой активной сессии.
+      security:
+        - XUserId: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartSessionRequest'
+            example:
+              characterId: 22222222-2222-4222-8222-222222222201
+      responses:
+        '201':
+          description: Сессия начата
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrBlocked'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+    get:
+      tags: [sessions]
+      summary: Список сессий
+      description: |
+        Игрок видит только свои; Модератор и Администратор — все.
+        Пустой массив, если нет.
+      security:
+        - XUserId: []
+      responses:
+        '200':
+          description: Список сессий
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SessionDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /sessions/{id}:
+    get:
+      tags: [sessions]
+      summary: Получить одну сессию
+      description: |
+        Игрок видит только свою; Модератор и Администратор — любую.
+        Если нет — пустой объект.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Одна сессия или пустой объект
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SessionDTO'
+                  - type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /sessions/{id}/finish:
+    post:
+      tags: [sessions]
+      summary: Завершение активной сессии игроком
+      description: |
+        Вычисляет durationMinutes и earnedExp (длительность в полных минутах
+        × коэффициент опыта мира), обновляет опыт и уровень персонажа,
+        переводит сессию в FINISHED.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Сессия завершена, опыт начислен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinishSessionResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /sessions/{id}:
+    patch:
+      tags: [sessions]
+      summary: Прерывание сессии и корректировка опыта
+      description: |
+        Доступно Модератору и Администратору.
+        Поля: statusCode (INTERRUPTED), earnedExp (int >= 0).
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchSessionRequest'
+      responses:
+        '200':
+          description: Сессия обновлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+
+    delete:
+      tags: [sessions]
+      summary: Удаление записи сессии
+      description: Доступно только Администратору.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Сессия удалена
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+
+  ###############################################################################
+  # USERS / MODERATORS
+  ###############################################################################
+  /users:
+    get:
+      tags: [users]
+      summary: Список игроков (роль USER)
+      description: Доступно Модератору и Администратору.
+      security:
+        - XUserId: []
+      responses:
+        '200':
+          description: Список игроков
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /users/{id}:
+    get:
+      tags: [users]
+      summary: Получить одного игрока
+      description: Доступно Модератору и Администратору.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Один игрок или пустой объект
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/UserDTO'
+                  - type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+
+  /users/{id}:
+    patch:
+      tags: [users]
+      summary: Редактирование игрока (никнейм, блокировка)
+      description: |
+        Доступно Модератору и Администратору.
+        Поля: fullName, isBlocked. Отправлять только необходимые поля.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchUserRequest'
+      responses:
+        '200':
+          description: Игрок обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+
+  /moderators:
+    get:
+      tags: [users]
+      summary: Список модераторов
+      description: Доступно только Администратору.
+      security:
+        - XUserId: []
+      responses:
+        '200':
+          description: Список модераторов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /moderators/{id}:
+    get:
+      tags: [users]
+      summary: Получить одного модератора
+      description: Доступно только Администратору.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Один модератор или пустой объект
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/UserDTO'
+                  - type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+
+  /moderators:
+    post:
+      tags: [users]
+      summary: Создание модератора
+      description: |
+        Доступно только Администратору.
+        Поля: email, password, fullName.
+      security:
+        - XUserId: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateModeratorRequest'
+      responses:
+        '201':
+          description: Модератор создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/EmailAlreadyExists'
+
+  /moderators/{id}:
+    patch:
+      tags: [users]
+      summary: Редактирование и блокировка модератора
+      description: |
+        Доступно только Администратору.
+        Поля: fullName, isBlocked.
+      security:
+        - XUserId: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchModeratorRequest'
+      responses:
+        '200':
+          description: Модератор обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDTO'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ResourceNotFound'
+
+###############################################################################
+# COMPONENTS
+###############################################################################
+components:
+  securitySchemes:
+    XUserId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: UUID авторизованной учётной записи (требуется для защищённых методов)
+
+  schemas:
+    RegisterRequest:
+      type: object
+      required: [email, password, fullName]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+          example: hero@playverse.example
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          example: Player123!
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: ShadowHunter
+
+    ConfirmEmailRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          example: hero@playverse.example
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+
+    PasswordResetRequest:
+      type: object
+      required: [email, newPassword]
+      properties:
+        email:
+          type: string
+          format: email
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    RegisterResponse:
+      type: object
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        email:
+          type: string
+
+    ConfirmEmailResponse:
+      type: object
+      properties:
+        emailConfirmed:
+          type: boolean
+
+    LoginResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        fullName:
+          type: string
+        role:
+          type: string
+          example: USER
+
+    PasswordResetResponse:
+      type: object
+      properties:
+        passwordChanged:
+          type: boolean
+
+    LogoutResponse:
+      type: object
+      properties:
+        loggedOut:
+          type: boolean
+
+    AccountProfile:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        fullName:
+          type: string
+        role:
+          type: string
+        emailConfirmed:
+          type: boolean
+        isBlocked:
+          type: boolean
+
+    StatusItem:
+      type: object
+      properties:
+        code:
+          type: string
+          example: ACTIVE
+        title:
+          type: string
+          example: Работает
+        sortOrder:
+          type: integer
+          example: 1
+
+    WorldDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        region:
+          type: string
+        capacity:
+          type: integer
+        accessType:
+          type: string
+          example: FREE
+        expMultiplier:
+          type: number
+          format: float
+          example: 1.0
+        statusCode:
+          type: string
+          example: ACTIVE
+        onlinePlayersCount:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateWorldRequest:
+      type: object
+      required: [name, region, capacity, accessType, expMultiplier, statusCode]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        region:
+          type: string
+          maxLength: 50
+        capacity:
+          type: integer
+          minimum: 1
+        accessType:
+          type: string
+          enum: [FREE, PREMIUM]
+        expMultiplier:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+        statusCode:
+          type: string
+          enum: [ACTIVE, MAINTENANCE]
+
+    PatchWorldRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        region:
+          type: string
+          maxLength: 50
+        capacity:
+          type: integer
+          minimum: 1
+        accessType:
+          type: string
+          enum: [FREE, PREMIUM]
+        expMultiplier:
+          type: number
+        statusCode:
+          type: string
+          enum: [ACTIVE, MAINTENANCE]
+
+    PatchWorldStatusRequest:
+      type: object
+      required: [statusCode]
+      properties:
+        statusCode:
+          type: string
+          enum: [ACTIVE, MAINTENANCE]
+
+    CharacterDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        worldId:
+          type: string
+          format: uuid
+        nickname:
+          type: string
+        className:
+          type: string
+        level:
+          type: integer
+        experience:
+          type: integer
+        statusCode:
+          type: string
+          example: ACTIVE
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateCharacterRequest:
+      type: object
+      required: [worldId, nickname, className]
+      properties:
+        worldId:
+          type: string
+          format: uuid
+        nickname:
+          type: string
+          minLength: 1
+          maxLength: 50
+        className:
+          type: string
+          maxLength: 50
+
+    PatchCharacterRequest:
+      type: object
+      properties:
+        nickname:
+          type: string
+          minLength: 1
+          maxLength: 50
+        className:
+          type: string
+          maxLength: 50
+        statusCode:
+          type: string
+          enum: [ACTIVE, BLOCKED]
+
+    SessionDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        characterId:
+          type: string
+          format: uuid
+        worldId:
+          type: string
+          format: uuid
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+          nullable: true
+        durationMinutes:
+          type: integer
+          nullable: true
+        earnedExp:
+          type: integer
+          nullable: true
+        statusCode:
+          type: string
+          example: ACTIVE
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    StartSessionRequest:
+      type: object
+      required: [characterId]
+      properties:
+        characterId:
+          type: string
+          format: uuid
+
+    PatchSessionRequest:
+      type: object
+      properties:
+        statusCode:
+          type: string
+          enum: [ACTIVE, FINISHED, INTERRUPTED]
+        earnedExp:
+          type: integer
+          minimum: 0
+
+    FinishSessionResult:
+      type: object
+      properties:
+        durationMinutes:
+          type: integer
+        earnedExp:
+          type: integer
+        level:
+          type: integer
+
+    UserDTO:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        fullName:
+          type: string
+        role:
+          type: string
+          example: USER
+        emailConfirmed:
+          type: boolean
+        isLoggedIn:
+          type: boolean
+        isBlocked:
+          type: boolean
+
+    PatchUserRequest:
+      type: object
+      properties:
+        fullName:
+          type: string
+          maxLength: 200
+        isBlocked:
+          type: boolean
+
+    CreateModeratorRequest:
+      type: object
+      required: [email, password, fullName]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 200
+
+    PatchModeratorRequest:
+      type: object
+      properties:
+        fullName:
+          type: string
+          maxLength: 200
+        isBlocked:
+          type: boolean
+
+    ErrorDetail:
+      type: object
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+
+    ErrorBody:
+      type: object
+      properties:
+        code:
+          type: string
+          example: VALIDATION_ERROR
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+
+  responses:
+    ValidationError:
+      description: Неверные входные данные (400)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: VALIDATION_ERROR
+            message: Переданные данные не прошли проверку
+            details:
+              - field: email
+                message: Некорректный формат email
+
+    InvalidCredentials:
+      description: Email или пароль неверны (401)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: INVALID_CREDENTIALS
+            message: Email или пароль неверны
+
+    Unauthorized:
+      description: Требуется авторизация (401)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: UNAUTHORIZED
+            message: Требуется авторизация
+
+    AlreadyAuthenticated:
+      description: Учётная запись уже авторизована (403)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: ALREADY_AUTHENTICATED
+            message: Учётная запись уже авторизована
+
+    EmailNotConfirmed:
+      description: Email не подтверждён (403)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: EMAIL_NOT_CONFIRMED
+            message: Email ещё не подтверждён
+
+    AccountBlocked:
+      description: Учётная запись заблокирована (403)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: ACCOUNT_BLOCKED
+            message: Учётная запись заблокирована
+
+    Forbidden:
+      description: Недостаточно прав (403)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: FORBIDDEN
+            message: Недостаточно прав
+
+    ForbiddenOrBlocked:
+      description: Недостаточно прав или учётная запись заблокирована (403)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: FORBIDDEN
+            message: Недостаточно прав
+
+    EmailNotConfirmedOrBlockedOrAlreadyAuthenticated:
+      description: Email не подтверждён / учётка заблокирована / уже авторизован (403)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: EMAIL_NOT_CONFIRMED
+            message: Email ещё не подтверждён
+
+    AccountNotFound:
+      description: Учётная запись не найдена (404)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: ACCOUNT_NOT_FOUND
+            message: Учётная запись не найдена
+
+    ResourceNotFound:
+      description: Ресурс не найден (404)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: RESOURCE_NOT_FOUND
+            message: Ресурс не найден
+
+    EmailAlreadyExists:
+      description: Email уже занят (409)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: EMAIL_ALREADY_EXISTS
+            message: Email уже зарегистрирован
+
+    EmailAlreadyConfirmed:
+      description: Email уже подтверждён (409)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: EMAIL_ALREADY_CONFIRMED
+            message: Email уже подтверждён
+
+    Conflict:
+      description: Конфликт бизнес-логики (409)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: CONFLICT
+            message: Конфликт бизнес-логики
+
+    TooManyRequests:
+      description: Превышен лимит запросов (429)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+          example:
+            code: TOO_MANY_REQUESTS
+            message: Превышен лимит запросов

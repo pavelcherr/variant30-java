@@ -1,0 +1,10 @@
+target/
+.git
+.idea
+.mvn
+README.md
+*.md
+.classpath
+.project
+.settings
+*.class

@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: playverse
+    runtime: docker
+    plan: free
+    region: frankfurt
+    envVars:
+      - key: SPRING_DATASOURCE_URL
+        fromDatabase:
+          name: playverse-db
+          property: connectionString
+      - key: SPRING_DATASOURCE_USERNAME
+        fromDatabase:
+          name: playverse-db
+          property: user
+      - key: SPRING_DATASOURCE_PASSWORD
+        fromDatabase:
+          name: playverse-db
+          property: password
+      - key: SPRING_DATASOURCE_DRIVER_CLASS_NAME
+        value: org.postgresql.Driver
+    healthCheckPath: /actuator/health
+
+databases:
+  - name: playverse-db
+    plan: free
